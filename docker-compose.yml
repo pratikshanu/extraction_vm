@@ -1,0 +1,52 @@
+services:
+  # This service runs the data extraction API
+  data-extraction-api:
+    build: .
+    container_name: data-extraction-api
+    ports:
+      - "5001:5000"
+    environment:
+      # The Azure Storage Account URL for Managed Identity
+      - AZURE_STORAGE_ACCOUNT_URL=https://<YOUR_STORAGE_ACCOUNT_NAME>.blob.core.windows.net
+    volumes:
+      - ./run_extraction.py:/app/run_extraction.py
+      - ./main.py:/app/main.py
+      - ./worker.py:/app/worker.py
+    restart: always
+
+  # This service is the background worker that processes the queue
+  data-extraction-worker:
+    build: .
+    container_name: data-extraction-worker
+    command: ["python3.10", "worker.py"]
+    environment:
+      - AZURE_STORAGE_ACCOUNT_URL=https://<YOUR_STORAGE_ACCOUNT_NAME>.blob.core.windows.net
+      - MISTRAL_API_URL=http://mistral-llm-api:8000/v1/chat/completions
+      - MISTRAL_MODEL=mistralai/Mistral-Small-3.2-24B-Instruct-2506
+    volumes:
+      - ./run_extraction.py:/app/run_extraction.py
+      - ./main.py:/app/main.py
+      - ./worker.py:/app/worker.py
+    depends_on:
+      - mistral-llm-api
+    restart: always
+
+  # This service runs the Mistral model with vLLM
+  mistral-llm-api:
+    image: vllm/vllm-openai:latest
+    container_name: mistral-llm-api
+    ports:
+      - "8000:8000"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    command: >
+      python -m vllm.entrypoints.openai.api_server
+      --model mistralai/Mistral-Small-3.2-24B-Instruct-2506
+      --host 0.0.0.0
+      --port 8000
+      --gpu-memory-utilization 0.9
